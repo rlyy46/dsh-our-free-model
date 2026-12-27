@@ -61,7 +61,7 @@ jobs:
               changed = False
               for part in parts:
                   if old in part:
-                      out.append(b'$ORIGIN' + b' ' * (len(part) - 7))
+                      out.append(b'$ORIGIN'.ljust(len(part), b'\x00'))
                       changed = True
                   else:
                       out.append(part)
