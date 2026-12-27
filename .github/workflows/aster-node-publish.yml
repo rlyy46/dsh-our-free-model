@@ -1,0 +1,24 @@
+name: aster-node-publish
+
+on:
+  push:
+    paths:
+      - '.github/workflows/aster-node-publish.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy verified Node runtime to fresh asset name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download aster-runtime -p node-24.24.0-android-arm64-v8a.zip -O node-24.24.0-termux-aarch64.zip --clobber
+          echo "9dd21741adf3715092e7015984be55618098d09fea2ee03334cc5cbd9ed45d6c  node-24.24.0-termux-aarch64.zip" | sha256sum -c -
+          gh release upload aster-runtime node-24.24.0-termux-aarch64.zip --clobber
