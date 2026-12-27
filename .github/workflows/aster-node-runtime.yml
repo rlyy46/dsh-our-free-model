@@ -52,34 +52,45 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           old = b'/data/data/com.termux/files/usr/lib'
+          origin = b'$ORIGIN'
           for p in Path('/tmp/rt/bundle').iterdir():
               b = p.read_bytes()
               if not b.startswith(b'\x7fELF'):
                   continue
               parts = b.split(b'\x00')
               out = []
-              changed = False
+              changed = 0
               for part in parts:
-                  if old in part:
-                      out.append(b'$ORIGIN'.ljust(len(part), b'\x00'))
-                      changed = True
+                  # 只替换 ELF 动态字符串表里的纯 RUNPATH 字符串项（可能是 a 或 a:a）。
+                  # 绝不能按「包含前缀」整段替换：Node 的 1.35 MB 内嵌 JS 源码同样以
+                  # NUL 结尾并包含 /usr/lib 字样，v2.1.4 就是这样被整段抹掉的。
+                  is_runpath = bool(part) and all(seg == old for seg in part.split(b':'))
+                  if is_runpath:
+                      assert len(part) <= 512, 'unexpected huge RUNPATH token'
+                      out.append(origin + b'\x00' * (len(part) - len(origin)))
+                      changed += 1
                   else:
                       out.append(part)
               if changed:
                   nb = b'\x00'.join(out)
                   assert len(nb) == len(b)
                   p.write_bytes(nb)
+              print(f'{p.name}: RUNPATH tokens patched={changed}, size={len(b)}')
+              if p.name == 'node':
+                  assert changed == 1
+                  assert b'// Copyright Joyent' in nb and b'process.stdout.write' in nb, 'embedded JS source damaged'
+                  assert nb.count(b'$ORIGIN') == 1
           PY
           cat > /tmp/rt/bundle/NOTICE.txt <<'EOF'
-          Aster 终端 Node.js 24.24.0 Android arm64 运行包（按需下载，不内置进 APK）
+          Aster 终端 Node.js 24.24.0 Android arm64 运行包 r2（按需下载，不内置进 APK）
           - Node.js 24.24.0 (MIT): https://nodejs.org / https://github.com/nodejs/node
           - 二进制与运行库来自 Termux 官方仓库 (nodejs-lts 24.24.0-1, libc++ 30, libicu 79.1, libsqlite 3.55.0, openssl 4.1.1, c-ares 1.34.9, zlib 1.4)
-          - 运行库 RUNPATH 已改为 $ORIGIN 以便在 Aster 终端应用私有目录内加载；仅打包运行必需文件。
+          - 仅把 ELF RUNPATH 的 Termux 路径原位改为 $ORIGIN；Node 内嵌 JS 源码保持原样。
           EOF
           cd /tmp/rt/bundle
-          zip -qr9 "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip" .
-          ls -lh "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip"
-          sha256sum "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip"
+          zip -qr9 "$GITHUB_WORKSPACE/node-24.24.0-termux-aarch64-r2.zip" .
+          ls -lh "$GITHUB_WORKSPACE/node-24.24.0-termux-aarch64-r2.zip"
+          sha256sum "$GITHUB_WORKSPACE/node-24.24.0-termux-aarch64-r2.zip"
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,4 +99,4 @@ jobs:
           if ! gh release view aster-runtime >/dev/null 2>&1; then
             gh release create aster-runtime -t "Aster 终端运行包" -n "供 Aster 终端按需从 GitHub 下载的第三方运行包（不内置进 APK）。"
           fi
-          gh release upload aster-runtime node-24.24.0-android-arm64-v8a.zip --clobber
+          gh release upload aster-runtime node-24.24.0-termux-aarch64-r2.zip --clobber
