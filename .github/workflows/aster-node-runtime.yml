@@ -13,6 +13,7 @@ jobs:
   node-runtime:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download Termux Node.js 24 LTS and runtime libraries
         run: |
           set -euo pipefail
