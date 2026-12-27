@@ -1,0 +1,36 @@
+name: aster-ofm-slim
+
+on:
+  push:
+    paths:
+      - '.github/workflows/aster-ofm-slim.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  slim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build slim runtime zip
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/ofm && mkdir -p /tmp/ofm/packages
+          cp -a package.json index.js client.js adapter catalog config contracts feed locale market server worker client LICENSE LICENSES src vendor /tmp/ofm/
+          cp -a packages/standalone packages/local-hub packages/plugin-sdk packages/market-service /tmp/ofm/packages/
+          rm -rf /tmp/ofm/vendor/magpie /tmp/ofm/vendor/channel-pack/pack.js.orig /tmp/ofm/src/engine-parts /tmp/ofm/packages/standalone/tests /tmp/ofm/packages/standalone/frontend
+          cd /tmp/ofm
+          zip -qr9 "$GITHUB_WORKSPACE/ofm-standalone-slim.zip" .
+          ls -lh "$GITHUB_WORKSPACE/ofm-standalone-slim.zip"
+          sha256sum "$GITHUB_WORKSPACE/ofm-standalone-slim.zip"
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view aster-runtime >/dev/null 2>&1; then
+            gh release create aster-runtime -t "Aster 终端运行包" -n "供 Aster 终端按需从 GitHub 下载的第三方运行包（不内置进 APK）。ofm-standalone-slim.zip = Our Free Model 独立服务精简运行文件；版权与许可见仓库原项目。"
+          fi
+          gh release upload aster-runtime ofm-standalone-slim.zip --clobber
