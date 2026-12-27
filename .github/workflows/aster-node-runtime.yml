@@ -1,0 +1,90 @@
+name: aster-node-runtime
+
+on:
+  push:
+    paths:
+      - '.github/workflows/aster-node-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  node-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Termux Node.js 24 LTS and runtime libraries
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rt/debs && cd /tmp/rt/debs
+          BASE="https://packages.termux.dev/apt/termux-main"
+          fetch() {
+            local out="$1" path="$2" sha="$3"
+            curl -fL --retry 3 --retry-delay 2 --max-time 240 -o "$out" "$BASE/$path"
+            echo "$sha  $out" | sha256sum -c -
+          }
+          fetch nodejs-lts.deb "pool/main/n/nodejs-lts/nodejs-lts_24.24.0-1_aarch64.deb" "b7c171b8f490714933be33d522877fd933c49383e75646bb362019b2154a8678"
+          fetch libc++.deb "pool/main/libc/libc++/libc++_30_aarch64.deb" "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca"
+          fetch libicu.deb "pool/main/libi/libicu/libicu_79.1_aarch64.deb" "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"
+          fetch libsqlite.deb "pool/main/libs/libsqlite/libsqlite_3.55.0_aarch64.deb" "0c8374c392f60b43eb61437dae1b30d1a45807960a6b80f356a398b6b722ea3a"
+          fetch openssl.deb "pool/main/o/openssl/openssl_1:4.1.1_aarch64.deb" "7fc9cc8ce4e8212cabb70d782dbfdebffab1a42a5f9aee15b706be19e51a5368"
+          fetch c-ares.deb "pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb" "623d84855e176f3f2a415d24c0e1d2f529356f4b5439bb3313e6d7ff0da4585c"
+          fetch zlib.deb "pool/main/z/zlib/zlib_1.4_aarch64.deb" "e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e"
+          for d in *.deb; do dpkg-deb -x "$d" /tmp/rt/root; done
+      - name: Assemble portable Node runtime zip
+        run: |
+          set -euo pipefail
+          P=/tmp/rt/root/data/data/com.termux/files/usr
+          mkdir -p /tmp/rt/bundle
+          cp "$P/bin/node" /tmp/rt/bundle/node
+          cp "$P/lib/libc++_shared.so" /tmp/rt/bundle/libc++_shared.so
+          cp "$P/lib/libcares.so" /tmp/rt/bundle/libcares.so
+          cp "$P/lib/libcrypto.so.4" /tmp/rt/bundle/libcrypto.so.4
+          cp "$P/lib/libssl.so.4" /tmp/rt/bundle/libssl.so.4
+          cp "$P/lib/libicui18n.so.79.1" /tmp/rt/bundle/libicui18n.so.79
+          cp "$P/lib/libicuuc.so.79.1" /tmp/rt/bundle/libicuuc.so.79
+          cp "$P/lib/libicudata.so.79.1" /tmp/rt/bundle/libicudata.so.79
+          cp "$P/lib/libsqlite3.so.3.55.0" /tmp/rt/bundle/libsqlite3.so
+          cp "$P/lib/libz.so.1.4" /tmp/rt/bundle/libz.so.1
+          chmod 755 /tmp/rt/bundle/node
+          chmod 644 /tmp/rt/bundle/*.so*
+          python3 - <<'PY'
+          from pathlib import Path
+          old = b'/data/data/com.termux/files/usr/lib'
+          for p in Path('/tmp/rt/bundle').iterdir():
+              b = p.read_bytes()
+              if not b.startswith(b'\x7fELF'):
+                  continue
+              parts = b.split(b'\x00')
+              out = []
+              changed = False
+              for part in parts:
+                  if old in part:
+                      out.append(b'$ORIGIN' + b' ' * (len(part) - 7))
+                      changed = True
+                  else:
+                      out.append(part)
+              if changed:
+                  nb = b'\x00'.join(out)
+                  assert len(nb) == len(b)
+                  p.write_bytes(nb)
+          PY
+          cat > /tmp/rt/bundle/NOTICE.txt <<'EOF'
+          Aster 终端 Node.js 24.24.0 Android arm64 运行包（按需下载，不内置进 APK）
+          - Node.js 24.24.0 (MIT): https://nodejs.org / https://github.com/nodejs/node
+          - 二进制与运行库来自 Termux 官方仓库 (nodejs-lts 24.24.0-1, libc++ 30, libicu 79.1, libsqlite 3.55.0, openssl 4.1.1, c-ares 1.34.9, zlib 1.4)
+          - 运行库 RUNPATH 已改为 $ORIGIN 以便在 Aster 终端应用私有目录内加载；仅打包运行必需文件。
+          EOF
+          cd /tmp/rt/bundle
+          zip -qr9 "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip" .
+          ls -lh "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip"
+          sha256sum "$GITHUB_WORKSPACE/node-24.24.0-android-arm64-v8a.zip"
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view aster-runtime >/dev/null 2>&1; then
+            gh release create aster-runtime -t "Aster 终端运行包" -n "供 Aster 终端按需从 GitHub 下载的第三方运行包（不内置进 APK）。"
+          fi
+          gh release upload aster-runtime node-24.24.0-android-arm64-v8a.zip --clobber
